@@ -247,6 +247,39 @@ tr.changed td { background: var(--hot-bg); }
     </div>
   </section>
 
+  <section class="card" id="macroCard" hidden>
+    <h2>거시: M2 · GDP와 QQQ</h2>
+    <p class="small" id="macroDate"></p>
+    <div id="macroArea">
+      <div class="chart-title">수준 비교 (시작 월 = 100, 로그 축)</div>
+      <div class="legend">
+        <span><i class="line" style="background:var(--series-1)"></i>QQQ 월말 종가</span>
+        <span><i class="line" style="background:var(--series-2)"></i>M2</span>
+        <span><i class="line" style="background:var(--series-3)"></i>명목 GDP</span>
+      </div>
+      <div class="chart-box"><canvas id="macroLevel" aria-label="QQQ, M2, GDP 수준 차트"></canvas></div>
+      <div class="chart-title">QQQ ÷ M2, QQQ ÷ GDP (전체 기간 중앙값 = 100)</div>
+      <div class="legend">
+        <span><i class="line" style="background:var(--series-2)"></i>QQQ ÷ M2</span>
+        <span><i class="line" style="background:var(--series-3)"></i>QQQ ÷ GDP</span>
+        <span><i class="line" style="background:var(--muted)"></i>중앙값</span>
+      </div>
+      <div class="chart-box small-h"><canvas id="macroRatio" aria-label="QQQ 대 M2, GDP 비율 차트"></canvas></div>
+      <div class="chart-title">전년 대비 변화율</div>
+      <div class="legend">
+        <span><i class="line" style="background:var(--series-1)"></i>QQQ</span>
+        <span><i class="line" style="background:var(--series-2)"></i>M2</span>
+        <span><i class="line" style="background:var(--series-3)"></i>명목 GDP</span>
+      </div>
+      <div class="chart-box small-h"><canvas id="macroYoy" aria-label="전년 대비 변화율 차트"></canvas></div>
+    </div>
+    <table id="macroTable">
+      <thead><tr><th>상관계수 (피어슨)</th><th class="num">M2</th><th class="num">명목 GDP</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="small" id="macroNote"></p>
+  </section>
+
   <section class="card">
     <h2>최근 60거래일</h2>
     <p class="small">표시는 그날 종가 기준 신호(= 다음 거래일 시가 목표). 목표가 바뀐 날은 강조합니다.</p>
@@ -264,6 +297,7 @@ tr.changed td { background: var(--hot-bg); }
   "use strict";
   var D = null;
   var charts = [];
+  var macroCharts = [];
   var rangeDays = 250;
 
   function el(id) { return document.getElementById(id); }
@@ -558,7 +592,81 @@ tr.changed td { background: var(--hot-bg); }
     ], baseOptions(rows, pc), { rows: rows, colorOf: function (r) { return r.bOn ? halfShade : null; } });
   }
 
+  function mNum(v, nd) {
+    if (v === null || v === undefined) return "—";
+    return (v > 0 ? "+" : (v < 0 ? "−" : "")) + Math.abs(v).toFixed(nd);
+  }
+
+  function corrCell(c) {
+    return c && c.r !== null ? mNum(c.r, 2) + " <span class=\"small\">(" + c.n + "개)</span>" : "—";
+  }
+
+  function renderMacro() {
+    var m = D.macro, card = el("macroCard");
+    macroCharts.forEach(function (c) { c.destroy(); });
+    macroCharts = [];
+    if (!m || !m.rows || !m.rows.length) { card.hidden = true; return; }
+    card.hidden = false;
+    var c = m.corr, r = m.ratio;
+    el("macroDate").textContent = "월별 " + m.start + " ~ " + m.end + " · M2 " + m.m2AsOf + "까지 (전년 대비 " +
+      mNum(m.m2Yoy * 100, 1) + "%" + ") · GDP " + m.gdpAsOf + "까지 (전년 대비 " + mNum(m.gdpYoy * 100, 1) + "%" + ")";
+    el("macroTable").querySelector("tbody").innerHTML =
+      "<tr><td>수준 (로그)</td><td class=\"num\">" + corrCell(c.levelM2) + "</td><td class=\"num\">" + corrCell(c.levelGdp) + "</td></tr>" +
+      "<tr><td>전년 대비 변화율, 같은 시점</td><td class=\"num\">" + corrCell(c.yoyM2) + "</td><td class=\"num\">" + corrCell(c.yoyGdp) + "</td></tr>" +
+      "<tr><td>M2 변화율이 " + m.leadMonths + "개월 앞설 때</td><td class=\"num\">" + corrCell(c.yoyM2Lead) + "</td><td class=\"num\">—</td></tr>" +
+      "<tr><td>현재 비율, 중앙값 대비</td><td class=\"num\">" + mNum(r.m2VsMedian * 100, 0) + "%" + " <span class=\"small\">(상위 " +
+        ((1 - r.m2Pctile) * 100).toFixed(0) + "%)</span></td><td class=\"num\">" + mNum(r.gdpVsMedian * 100, 0) + "%" +
+        " <span class=\"small\">(상위 " + ((1 - r.gdpPctile) * 100).toFixed(0) + "%)</span></td></tr>";
+    el("macroNote").textContent = "수준 상관이 높은 것은 셋 다 장기 우상향이라 생기는 값이고, 변화율 상관은 0에 가깝습니다. " +
+      "M2·GDP로 QQQ의 방향이나 시점을 맞히기 어렵다는 뜻입니다. 비율은 QQQ 가격(시가총액 아님)을 썼고, " +
+      "미발표 월은 직전 발표값으로 계산했습니다. GDP 상관은 분기 말 표본입니다. v12 신호에는 쓰이지 않는 참고 자료입니다. 출처: FRED (M2SL, GDP).";
+    if (typeof Chart === "undefined") { el("macroArea").hidden = true; return; }
+    var rows = m.rows, labels = rows.map(function (x) { return x.d; });
+    var b = rows[0];
+    var gdp0 = null, m20 = null;
+    rows.some(function (x) { if (x.gdp !== null) { gdp0 = x.gdp; return true; } return false; });
+    rows.some(function (x) { if (x.m2 !== null) { m20 = x.m2; return true; } return false; });
+    var idx = function (v, base) { return v === null || !base ? null : v / base * 100; };
+    var opts = function (fmt, logScale) {
+      return {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { display: false }, tooltip: { callbacks: {
+          label: function (item) { return item.dataset.label + ": " + (item.raw === null ? "—" : fmt(item.raw)); } } } },
+        scales: {
+          x: { ticks: { color: css("--muted"), maxRotation: 0, autoSkip: true, maxTicksLimit: 7 },
+               grid: { display: false }, border: { color: css("--axis") } },
+          y: { type: logScale ? "logarithmic" : "linear",
+               ticks: { color: css("--muted"), callback: function (v) { return fmt(v); }, maxTicksLimit: 6 },
+               grid: { color: css("--grid") }, border: { display: false } }
+        }
+      };
+    };
+    var n0 = function (v) { return Number(v).toFixed(0); };
+    var pc0 = function (v) { return (v * 100).toFixed(0) + "%"; };
+    var make = function (id, datasets, o) {
+      macroCharts.push(new Chart(el(id), { type: "line", data: { labels: labels, datasets: datasets }, options: o }));
+    };
+    make("macroLevel", [
+      lineDs("QQQ", rows.map(function (x) { return idx(x.q, b.q); }), css("--series-1"), 2),
+      lineDs("M2", rows.map(function (x) { return idx(x.m2, m20); }), css("--series-2"), 1.5),
+      lineDs("명목 GDP", rows.map(function (x) { return idx(x.gdp, gdp0); }), css("--series-3"), 1.5)
+    ], opts(n0, true));
+    make("macroRatio", [
+      lineDs("QQQ ÷ M2", rows.map(function (x) { return x.rm; }), css("--series-2"), 2),
+      lineDs("QQQ ÷ GDP", rows.map(function (x) { return x.rg; }), css("--series-3"), 2),
+      lineDs("중앙값", constLine(rows, 100), css("--muted"), 1, [4, 3])
+    ], opts(n0, true));
+    make("macroYoy", [
+      lineDs("QQQ", rows.map(function (x) { return x.yq; }), css("--series-1"), 1.5),
+      lineDs("M2", rows.map(function (x) { return x.ym; }), css("--series-2"), 2),
+      lineDs("명목 GDP", rows.map(function (x) { return x.yg; }), css("--series-3"), 2),
+      lineDs("0%", constLine(rows, 0), css("--muted"), 1, [4, 3])
+    ], opts(pc0, false));
+  }
+
   function safeCharts() {
+    try { renderMacro(); } catch (err) { el("macroCard").hidden = true; }
     try { renderCharts(); } catch (err) {
       el("chartArea").innerHTML = "<p class=\"chart-fail\">차트 오류: " + esc(err && err.message) + " (표는 정상)</p>";
     }
